@@ -1,0 +1,16 @@
+# BoT-SORT settings, tuned against CAVIAR ground truth (ThreePastShop1, OneShopOneWait1).
+# Compared with ultralytics' default ByteTrack: ID switches 24 -> 7, ids/person 2.15 -> 1.54,
+# with detection recall/precision unchanged. Run with detector conf 0.10 so the
+# low-score association stage (track_low_thresh) actually receives boxes.
+tracker_type: botsort
+track_high_thresh: 0.25   # first-stage association
+track_low_thresh: 0.1     # second stage recovers weak boxes (occluded / small people)
+new_track_thresh: 0.4     # was 0.25; stricter -> fewer spurious new IDs mid-occlusion
+track_buffer: 75          # was 30; keep lost tracks 3 s at 25 fps
+match_thresh: 0.8
+fuse_score: true
+gmc_method: none          # static camera; no global-motion compensation needed
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: false          # ReID hurt at 384x288 (too few pixels per person)
+model: auto

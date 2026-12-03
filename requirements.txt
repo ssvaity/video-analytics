@@ -1,0 +1,15 @@
+# Vision & tracking
+ultralytics>=8.3        # YOLO26 detection + BoT-SORT tracking
+lap>=0.5                # assignment solver the tracker needs (ultralytics auto-installs it otherwise)
+opencv-python>=4.9      # video decode, frame grabs, keyframes
+shapely>=2.0            # point-in-polygon zone checks
+
+# Data & metrics
+pandas>=2.2
+pyarrow>=15.0           # Parquet I/O for tracks.parquet
+numpy>=1.26
+scipy>=1.11            # Hungarian matching when scoring tracks against ground truth
+pydantic>=2.6           # schemas + validation
+
+# Dev
+pytest>=8.0

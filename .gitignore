@@ -1,0 +1,22 @@
+
+# Claude
+CLAUDE.md
+.claude/
+
+# Python
+.venv
+.venv.nosync/
+__pycache__/
+*.pyc
+.env
+
+# OS
+.DS_Store
+
+# App data (footage, frames, vector store)
+data/
+data.nosync
+*.mp4
+*.mov
+*.avi
+*.mkv

@@ -1,0 +1,38 @@
+{
+  "cameras": [
+    {
+      "camera_id": "caviar_lisbon_cor",
+      "videos": [
+        "OneShopOneWait1cor.mpg",
+        "OneStopMoveEnter1cor.mpg",
+        "ShopAssistant2cor.mpg",
+        "ThreePastShop1cor.mpg",
+        "TwoEnterShop3cor.mpg"
+      ],
+      "classes": ["person"],
+      "zones": [
+        {
+          "zone_id": "shop_entrance",
+          "name": "Shop Entrance",
+          "kind": "area",
+          "polygon": [[70, 30], [95, 30], [103, 140], [103, 210], [95, 288], [40, 288], [50, 140]],
+          "thresholds": {"dwell_alert_sec": 15}
+        },
+        {
+          "zone_id": "corridor_far",
+          "name": "Corridor (far end)",
+          "kind": "area",
+          "polygon": [[95, 30], [190, 30], [260, 140], [103, 140]],
+          "thresholds": {"dwell_alert_sec": 20}
+        },
+        {
+          "zone_id": "corridor_near",
+          "name": "Corridor (near camera)",
+          "kind": "area",
+          "polygon": [[103, 140], [260, 140], [300, 200], [384, 240], [384, 288], [95, 288], [103, 210]],
+          "thresholds": {"dwell_alert_sec": 20}
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+# Video Analytics
+
+Turns fixed-camera CCTV footage into per-zone telemetry: how many people are in
+each area, how long they stay, who comes and goes, and when thresholds are
+crossed. The output feeds dashboards, alerts and reports, and every number links
+back to a timestamp in the video.
+
+**Pipeline:** detect/track → zone telemetry → 15 s windows → dashboard / alerts / reports.
+
+## Pipeline
+
+```
+Video -> YOLO26 + BoT-SORT (persistent track_ids)                    -> tracks.parquet
+      -> stitch broken tracks, fill short gaps, debounce zone flicker
+      -> foot point ((x1+x2)/2, y2) in zones.json polygons (Shapely)
+      -> fixed 15 s windows per zone: occupancy, unique visitors,
+         entries/exits, dwell, threshold flags, template summary      -> chunks.json
+```
+
+Tracking runs once per video and is cached, so zone edits and metric changes
+only re-run the cheap chunking step.
+
+### Per-window metrics
+
+| Metric | Meaning |
+|---|---|
+| `avg_count` / `peak_count` | mean and max people in the zone |
+| `unique_visitors` | distinct people seen in the zone during the window |
+| `entries` / `exits` | people who entered or left the zone |
+| `avg_dwell_sec` / `max_dwell_sec` | how long people stayed |
+| `event_flags` | `dwell_alert`, `queue_congestion`, ... from per-zone thresholds |
+
+## Planned outputs
+
+- **Dashboard:** occupancy over time per zone, peaks marked; clicking a point
+  seeks the video player to that window.
+- **Alerts:** dwell and congestion flags listed (and later raised live) with timestamps.
+- **Reports:** per-video summary: totals, busiest windows, alert list, average dwell.
+- **Heatmap and zone-to-zone flow** from the stitched tracks.
+
+## Layout
+
+```
+app/
+  zones.py      # zones.json loading, polygon checks
+  tracking.py   # YOLO26 + BoT-SORT -> tracks.parquet
+  chunking.py   # stitching, visits, 15 s window metrics, flags, summaries -> chunks.json
+  caviar.py     # CAVIAR ground-truth loader + tracking accuracy scores
+  schemas.py    # Pydantic models (zone config, Chunk)
+config/
+  zones.json    # cameras, videos, zone polygons, thresholds
+  tracker.yaml  # BoT-SORT settings tuned on CAVIAR
+tests/
+data.nosync/    # footage, models, tracks, chunks (gitignored, kept out of iCloud)
+```
+
+## Usage
+
+```bash
+python -m app.tracking      # detect + track every video in zones.json
+python -m app.chunking      # build 15 s windows -> data.nosync/chunks/
+pytest
+```
+
+## Data
+
+Developed on the CAVIAR Lisbon shopping-centre corridor clips (fixed high-angle
+CCTV, 384×288, 25 fps, with ground truth). Footage: EC Funded CAVIAR project
+(IST 2001 37540), https://homepages.inf.ed.ac.uk/rbf/CAVIARDATA1/.
