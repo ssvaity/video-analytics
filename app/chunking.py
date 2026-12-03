@@ -134,6 +134,31 @@ def zone_visits(dense: pd.DataFrame, poly_mask: np.ndarray, last_frame: int, deb
     return visits
 
 
+def video_visits(
+    tracks: pd.DataFrame,
+    camera: CameraConfig,
+    fps: float,
+    n_frames: int,
+    debounce_sec: float = 0.4,
+    stitch_gap_sec: float = 2.0,
+    stitch_dist_scale: float = 1.0,
+) -> dict[str, list[Visit]]:
+    """Steps 1-5 for one video: every zone's list of visits."""
+    person_of = stitch_tracks(tracks, fps, stitch_gap_sec, stitch_dist_scale)
+    dense = densify(tracks, person_of)
+    masks = ZoneIndex(camera).masks(dense["foot_x"].to_numpy(), dense["foot_y"].to_numpy())
+    deb = max(1, int(round(debounce_sec * fps)) | 1)  # odd width
+    return {z.zone_id: zone_visits(dense, masks[z.zone_id], n_frames - 1, deb) for z in camera.zones}
+
+
+def occupancy(visits: list[Visit], n_frames: int) -> np.ndarray:
+    """People in the zone at each frame."""
+    occ = np.zeros(n_frames, dtype=int)
+    for v in visits:
+        occ[v.start: v.end + 1] += 1
+    return occ
+
+
 # --------------------------------------------------------------------------- #
 # 6. Windows
 # --------------------------------------------------------------------------- #
@@ -171,19 +196,13 @@ def build_chunks(
     stitch_gap_sec: float = 2.0,
     stitch_dist_scale: float = 1.0,
 ) -> list[Chunk]:
-    person_of = stitch_tracks(tracks, fps, stitch_gap_sec, stitch_dist_scale)
-    dense = densify(tracks, person_of)
-    masks = ZoneIndex(camera).masks(dense["foot_x"].to_numpy(), dense["foot_y"].to_numpy())
-    last_frame = n_frames - 1
-    deb = max(1, int(round(debounce_sec * fps)) | 1)  # odd width
+    all_visits = video_visits(tracks, camera, fps, n_frames, debounce_sec, stitch_gap_sec, stitch_dist_scale)
 
     win = int(round(window_sec * fps))
     chunks: list[Chunk] = []
     for zone in camera.zones:
-        visits = zone_visits(dense, masks[zone.zone_id], last_frame, deb)
-        occ = np.zeros(n_frames, dtype=int)
-        for v in visits:
-            occ[v.start: v.end + 1] += 1
+        visits = all_visits[zone.zone_id]
+        occ = occupancy(visits, n_frames)
 
         for w0 in range(0, n_frames, win):
             w1 = min(w0 + win, n_frames) - 1  # inclusive last frame of window

@@ -30,12 +30,25 @@ only re-run the cheap chunking step.
 | `avg_dwell_sec` / `max_dwell_sec` | how long people stayed |
 | `event_flags` | `dwell_alert`, `queue_congestion`, ... from per-zone thresholds |
 
+## Reports
+
+`python -m app.report` writes one report per video to `data.nosync/reports/`, as
+Markdown to read and JSON for the dashboard:
+
+- **Zones:** visits, average and peak people (with when), average and longest stay, alerts.
+- **Activity:** a sparkline of average people per 15 s window for each zone.
+- **Busiest moments:** the top 3 windows by people across all zones.
+- **Alerts:** one row per event with exact start, end and duration, e.g.
+  `[00:21–00:39] Shop Entrance: someone stayed 17s (limit 15s)`.
+
+Totals come from visits (one continuous stay of one person in one zone), not
+from adding up windows, so a 40 s stay counts once rather than in three windows.
+
 ## Planned outputs
 
 - **Dashboard:** occupancy over time per zone, peaks marked; clicking a point
   seeks the video player to that window.
 - **Alerts:** dwell and congestion flags listed (and later raised live) with timestamps.
-- **Reports:** per-video summary: totals, busiest windows, alert list, average dwell.
 - **Heatmap and zone-to-zone flow** from the stitched tracks.
 
 ## Layout
@@ -45,6 +58,7 @@ app/
   zones.py      # zones.json loading, polygon checks
   tracking.py   # YOLO26 + BoT-SORT -> tracks.parquet
   chunking.py   # stitching, visits, 15 s window metrics, flags, summaries -> chunks.json
+  report.py     # per-video report: zone totals, activity, busiest moments, alerts
   caviar.py     # CAVIAR ground-truth loader + tracking accuracy scores
   schemas.py    # Pydantic models (zone config, Chunk)
 config/
@@ -59,6 +73,7 @@ data.nosync/    # footage, models, tracks, chunks (gitignored, kept out of iClou
 ```bash
 python -m app.tracking      # detect + track every video in zones.json
 python -m app.chunking      # build 15 s windows -> data.nosync/chunks/
+python -m app.report        # per-video reports -> data.nosync/reports/
 pytest
 ```
 
