@@ -44,11 +44,24 @@ Markdown to read and JSON for the dashboard:
 Totals come from visits (one continuous stay of one person in one zone), not
 from adding up windows, so a 40 s stay counts once rather than in three windows.
 
+## Dashboard
+
+`python -m app.dashboard` serves a one-page dashboard at http://127.0.0.1:8000:
+
+- the video with the zone polygons drawn over it, and a live people count per zone
+- zone cards: visits, average and peak people, longest stay, alerts
+- a per-second chart of people in each zone, with the 15 s windows as a grid,
+  a playhead that follows the video, and a lane of alert bars underneath
+- the alert list (the alert happening now is highlighted) and busiest moments
+
+Clicking any timestamp, chart point, alert or busiest moment seeks the video
+there. On first start it converts each video to a browser-playable MP4 with
+ffmpeg (`brew install ffmpeg`) into `data.nosync/web/`. The page is plain HTML
+and JavaScript with no build step.
+
 ## Planned outputs
 
-- **Dashboard:** occupancy over time per zone, peaks marked; clicking a point
-  seeks the video player to that window.
-- **Alerts:** dwell and congestion flags listed (and later raised live) with timestamps.
+- **Live alerts:** raise dwell and congestion alerts as a stream is processed.
 - **Heatmap and zone-to-zone flow** from the stitched tracks.
 
 ## Layout
@@ -59,6 +72,8 @@ app/
   tracking.py   # YOLO26 + BoT-SORT -> tracks.parquet
   chunking.py   # stitching, visits, 15 s window metrics, flags, summaries -> chunks.json
   report.py     # per-video report: zone totals, activity, busiest moments, alerts
+  dashboard.py  # FastAPI server: report JSON, zone polygons, MP4s
+  static/index.html  # dashboard page (plain HTML/JS, inline SVG chart)
   caviar.py     # CAVIAR ground-truth loader + tracking accuracy scores
   schemas.py    # Pydantic models (zone config, Chunk)
 config/
@@ -74,6 +89,7 @@ data.nosync/    # footage, models, tracks, chunks (gitignored, kept out of iClou
 python -m app.tracking      # detect + track every video in zones.json
 python -m app.chunking      # build 15 s windows -> data.nosync/chunks/
 python -m app.report        # per-video reports -> data.nosync/reports/
+python -m app.dashboard     # dashboard at http://127.0.0.1:8000
 pytest
 ```
 

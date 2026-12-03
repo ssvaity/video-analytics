@@ -11,5 +11,10 @@ numpy>=1.26
 scipy>=1.11            # Hungarian matching when scoring tracks against ground truth
 pydantic>=2.6           # schemas + validation
 
+# Dashboard
+fastapi>=0.110
+uvicorn[standard]>=0.29
+
 # Dev
 pytest>=8.0
+httpx2                  # FastAPI test client

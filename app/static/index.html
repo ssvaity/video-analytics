@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Analytics</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f6f4;
+    --surface-1: #ffffff;
+    --border: #e4e4e0;
+    --grid: #ececea;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --accent-soft: rgba(37, 125, 224, 0.08);
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --playhead: #191919;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #111111;
+      --surface-1: #191919;
+      --border: #2c2c2c;
+      --grid: #262626;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --accent-soft: rgba(51, 140, 237, 0.14);
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --series-3: #00a888;
+      --playhead: #efefef;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text-primary);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px 24px 40px; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  h2 { font-size: 13px; margin: 0 0 10px; font-weight: 600; color: var(--text-secondary);
+       text-transform: uppercase; letter-spacing: .04em; }
+  select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+           background: var(--surface-1); color: var(--text-primary); }
+  .meta { color: var(--text-secondary); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .top { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; }
+  .bottom { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+  @media (max-width: 900px) { .top, .bottom { grid-template-columns: 1fr; } }
+
+  /* video + zone overlay */
+  .player { position: relative; line-height: 0; border-radius: 6px; overflow: hidden; background: #000; }
+  .player video { width: 100%; height: 100%; display: block; object-fit: fill; }
+  .player svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .player polygon { stroke-width: 2; vector-effect: non-scaling-stroke; fill-opacity: .14; }
+  .controls { display: flex; gap: 16px; align-items: center; margin-top: 10px; color: var(--text-secondary); }
+  .controls label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .clock { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+  /* zone cards */
+  .zones { display: grid; gap: 10px; }
+  .zone { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .zone-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .now { margin-left: auto; font-weight: 400; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .now b { color: var(--text-primary); font-size: 16px; }
+  .stats { display: grid; grid-template-columns: repeat(5, auto); gap: 4px 14px; margin-top: 8px; }
+  .stat small { display: block; color: var(--text-secondary); font-size: 11px; }
+  .stat span { font-variant-numeric: tabular-nums; }
+
+  /* clickable timestamps */
+  .ts { color: inherit; text-decoration: underline; text-decoration-color: var(--border);
+        text-underline-offset: 3px; cursor: pointer; background: none; border: 0; padding: 0; font: inherit; }
+  .ts:hover { text-decoration-color: currentColor; }
+
+  /* chart */
+  .chart-card { margin-top: 16px; }
+  .chart-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  .legend { display: flex; gap: 14px; color: var(--text-secondary); font-size: 12px; }
+  .legend span { display: flex; align-items: center; gap: 6px; }
+  #chart { position: relative; }
+  #chart svg { display: block; width: 100%; cursor: pointer; }
+  #chart text { fill: var(--text-secondary); font-size: 11px; }
+  #chart .grid { stroke: var(--grid); }
+  #chart .window { stroke: var(--grid); stroke-dasharray: 2 3; }
+  #chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  #chart .playhead { stroke: var(--playhead); stroke-width: 1.5; }
+  #chart .cross { stroke: var(--text-secondary); stroke-width: 1; }
+  #chart .alert-bar { cursor: pointer; }
+  .tooltip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+             border-radius: 6px; padding: 6px 9px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.12);
+             white-space: nowrap; display: none; }
+  .tooltip div { display: flex; align-items: center; gap: 6px; }
+  .tooltip b { margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; color: var(--text-secondary); font-weight: 500; padding: 0 8px 6px 0; }
+  td { padding: 6px 8px 6px 0; border-top: 1px solid var(--border); vertical-align: top; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td, tr.active td { background: var(--accent-soft); }
+  td.when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .zone-name { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  ol { margin: 0; padding-left: 20px; }
+  ol li { margin-bottom: 8px; }
+  .muted { color: var(--text-secondary); }
+  details { margin-top: 12px; color: var(--text-secondary); }
+  details table { margin-top: 8px; color: var(--text-primary); }
+  .note { margin-top: 16px; font-size: 12px; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Video Analytics</h1>
+    <select id="video" aria-label="Video"></select>
+    <span class="meta" id="meta"></span>
+  </header>
+
+  <section class="top">
+    <div class="card">
+      <div class="player">
+        <video id="player" controls muted playsinline preload="auto"></video>
+        <svg id="overlay" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="controls">
+        <label><input type="checkbox" id="show-zones" checked> Show zones</label>
+        <span class="clock" id="clock">00:00</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Zones</h2>
+      <div class="zones" id="zones"></div>
+    </div>
+  </section>
+
+  <section class="card chart-card">
+    <div class="chart-head">
+      <h2>People in each zone</h2>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div id="chart"><div class="tooltip" id="tooltip"></div></div>
+    <details>
+      <summary>Show data table (average people per window)</summary>
+      <div id="data-table"></div>
+    </details>
+  </section>
+
+  <section class="bottom">
+    <div class="card">
+      <h2>Alerts</h2>
+      <div id="alerts"></div>
+    </div>
+    <div class="card">
+      <h2>Busiest moments</h2>
+      <div id="busiest"></div>
+    </div>
+  </section>
+
+  <p class="note">Counts come from automatic tracking. When people overlap or are hidden, one person can be
+    counted more than once. Click any time, chart point or alert to jump the video there.</p>
+</main>
+
+<script>
+const SERIES = ["--series-1", "--series-2", "--series-3"];
+const $ = (id) => document.getElementById(id);
+const player = $("player");
+let report = null, zoneInfo = null, chartGeom = null;
+
+const fmt = (sec) => {
+  const t = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+};
+const fmtRange = (a, b) => `${fmt(a)}–${fmt(Math.ceil(b - 1e-6))}`;
+const color = (i) => `var(${SERIES[i % SERIES.length]})`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const tsButton = (sec, label) => `<button class="ts" data-seek="${sec}">${label ?? fmt(sec)}</button>`;
+
+function seek(sec, play = true) {
+  player.currentTime = sec + 0.01;
+  if (play) player.play();
+  tick();
+}
+
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-seek]");
+  if (el) seek(parseFloat(el.dataset.seek));
+});
+
+async function load(vid) {
+  [report, zoneInfo] = await Promise.all([
+    fetch(`/api/report/${vid}`).then((r) => r.json()),
+    fetch(`/api/zones/${vid}`).then((r) => r.json()),
+  ]);
+  player.src = `/media/${vid}.mp4`;
+  history.replaceState(null, "", `#${vid}`);
+  $("meta").textContent = `${fmt(report.duration_sec)} of footage · ${report.people} people tracked · ` +
+    `${report.alerts.length} alert${report.alerts.length === 1 ? "" : "s"}`;
+  renderOverlay(); renderZones(); renderLegend(); renderChart(); renderAlerts(); renderBusiest(); renderTable();
+  tick();
+}
+
+function renderOverlay() {
+  const svg = $("overlay");
+  svg.setAttribute("viewBox", `0 0 ${zoneInfo.width} ${zoneInfo.height}`);
+  // lock the player to the camera's shape so the overlay always lines up with the image
+  document.querySelector(".player").style.aspectRatio = `${zoneInfo.width} / ${zoneInfo.height}`;
+  svg.innerHTML = zoneInfo.zones.map((z, i) =>
+    `<polygon points="${z.polygon.map((p) => p.join(",")).join(" ")}" style="stroke:${color(i)};fill:${color(i)}"><title>${esc(z.name)}</title></polygon>`
+  ).join("");
+}
+$("show-zones").addEventListener("change", (e) => { $("overlay").style.display = e.target.checked ? "" : "none"; });
+
+function renderZones() {
+  $("zones").innerHTML = report.zones.map((z, i) => `
+    <div class="zone">
+      <div class="zone-head"><span class="swatch" style="background:${color(i)}"></span>${esc(z.name)}
+        <span class="now">now <b id="now-${i}">0</b></span></div>
+      <div class="stats">
+        <div class="stat"><small>Visits</small><span>${z.visits}</span></div>
+        <div class="stat"><small>Avg people</small><span>${z.avg_count.toFixed(1)}</span></div>
+        <div class="stat"><small>Peak</small><span>${z.peak_at_sec == null ? "0" : `${z.peak_count} at ${tsButton(z.peak_at_sec)}`}</span></div>
+        <div class="stat"><small>Longest stay</small><span>${z.longest_stay_sec == null ? "–" :
+          `${Math.round(z.longest_stay_sec)}s at ${tsButton(z.longest_stay_start_sec)}`}</span></div>
+        <div class="stat"><small>Alerts</small><span>${z.alerts}</span></div>
+      </div>
+    </div>`).join("");
+}
+
+function renderLegend() {
+  $("legend").innerHTML = report.zones.map((z, i) =>
+    `<span><span class="swatch" style="background:${color(i)}"></span>${esc(z.name)}</span>`).join("");
+}
+
+// --------------------------------------------------------------------------
+// Chart: one line per zone (people per second), 15 s window grid, alert strip
+// --------------------------------------------------------------------------
+function renderChart() {
+  const host = $("chart");
+  const W = host.clientWidth, H = 240;
+  const m = { l: 34, r: 16, t: 10, b: 26 };
+  const nz = report.zones.length, stripH = 8, stripGap = 3;
+  const strip = nz * (stripH + stripGap) + 8;  // one alert lane per zone below the plot
+  const plotB = H - m.b - strip;
+  const dur = report.duration_sec;
+  const yMax = Math.max(1, ...report.zones.flatMap((z) => z.per_sec));
+  const yTop = Math.ceil(yMax);
+  const x = (t) => m.l + (t / dur) * (W - m.l - m.r);
+  const y = (v) => plotB - (v / yTop) * (plotB - m.t);
+  chartGeom = { x, m, W, H, dur, plotB };
+
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="People in each zone over time">`;
+  const yStep = yTop <= 6 ? 1 : Math.ceil(yTop / 6);
+  for (let v = 0; v <= yTop; v += yStep) {
+    s += `<line class="grid" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/>`;
+    s += `<text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  }
+  for (let t = 0; t <= dur; t += report.window_sec) {
+    if (t > 0) s += `<line class="window" x1="${x(t)}" x2="${x(t)}" y1="${m.t}" y2="${plotB}"/>`;
+    s += `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${fmt(t)}</text>`;
+  }
+  report.zones.forEach((z, i) => {
+    // step line: value v holds over [i, i+1) seconds
+    const pts = z.per_sec.flatMap((v, k) => [[x(k), y(v)], [x(Math.min(k + 1, dur)), y(v)]]);
+    s += `<path class="line" style="stroke:${color(i)}" d="M${pts.map((p) => p.map((n) => n.toFixed(1)).join(",")).join("L")}"/>`;
+  });
+  // alert strip: one lane per zone, a bar per alert
+  report.alerts.forEach((a) => {
+    const i = report.zones.findIndex((z) => z.zone_id === a.zone_id);
+    const top = plotB + 10 + i * (stripH + stripGap);
+    s += `<rect class="alert-bar" data-seek="${a.start_sec}" x="${x(a.start_sec)}" y="${top}" ` +
+         `width="${Math.max(3, x(a.end_sec) - x(a.start_sec))}" height="${stripH}" rx="3" ` +
+         `style="fill:${color(i)}"><title>${fmtRange(a.start_sec, a.end_sec)} ${esc(a.zone_name)}: ${esc(a.detail)}</title></rect>`;
+  });
+  s += `<line class="cross" id="cross" y1="${m.t}" y2="${plotB}" style="display:none"/>`;
+  s += `<line class="playhead" id="playhead" y1="${m.t}" y2="${plotB + strip - 4}"/>`;
+  s += `<rect id="hit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${plotB - m.t}" fill="transparent"/>`;
+  s += `</svg>`;
+  host.querySelector("svg")?.remove();
+  host.insertAdjacentHTML("afterbegin", s);
+
+  const hit = $("hit"), tip = $("tooltip"), cross = $("cross");
+  const timeAt = (ev) => {
+    const r = hit.getBoundingClientRect();
+    return Math.min(dur - 0.01, Math.max(0, ((ev.clientX - r.left) / r.width) * dur));
+  };
+  hit.addEventListener("mousemove", (ev) => {
+    const t = timeAt(ev), k = Math.floor(t);
+    cross.setAttribute("x1", x(t)); cross.setAttribute("x2", x(t)); cross.style.display = "";
+    tip.innerHTML = `<div class="muted">${fmt(t)}</div>` + report.zones.map((z, i) =>
+      `<div><span class="swatch" style="background:${color(i)}"></span>${esc(z.name)}<b>${(z.per_sec[k] ?? 0).toFixed(1)}</b></div>`).join("");
+    tip.style.display = "block";
+    const left = x(t) + 12, flip = left + tip.offsetWidth > W;
+    tip.style.left = `${flip ? x(t) - tip.offsetWidth - 12 : left}px`;
+    tip.style.top = `${m.t}px`;
+  });
+  hit.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.style.display = "none"; });
+  hit.addEventListener("click", (ev) => seek(timeAt(ev)));
+  tick();
+}
+
+function renderAlerts() {
+  if (!report.alerts.length) { $("alerts").innerHTML = `<p class="muted">No alerts.</p>`; return; }
+  $("alerts").innerHTML = `<table><thead><tr><th>When</th><th>Zone</th><th>What</th></tr></thead><tbody>` +
+    report.alerts.map((a, n) => {
+      const i = report.zones.findIndex((z) => z.zone_id === a.zone_id);
+      return `<tr class="clickable" data-seek="${a.start_sec}" data-alert="${n}">
+        <td class="when">${fmtRange(a.start_sec, a.end_sec)}</td>
+        <td><span class="zone-name"><span class="swatch" style="background:${color(i)}"></span>${esc(a.zone_name)}</span></td>
+        <td>${esc(a.detail)}</td></tr>`;
+    }).join("") + `</tbody></table>`;
+}
+
+function renderBusiest() {
+  if (!report.busiest.length) { $("busiest").innerHTML = `<p class="muted">No one was seen.</p>`; return; }
+  $("busiest").innerHTML = `<ol>` + report.busiest.map((b) => `<li>
+      ${tsButton(b.start_sec, fmtRange(b.start_sec, b.end_sec))}: <b>${b.total_avg.toFixed(1)}</b> people on average
+      <div class="muted">${Object.entries(b.by_zone).map(([n, v]) => `${esc(n)} ${v.toFixed(1)}`).join(" · ")}</div></li>`).join("") +
+    `</ol>`;
+}
+
+function renderTable() {
+  const n = report.zones[0]?.activity.length ?? 0;
+  let rows = "";
+  for (let k = 0; k < n; k++) {
+    const t0 = k * report.window_sec, t1 = Math.min(report.duration_sec, t0 + report.window_sec);
+    rows += `<tr class="clickable" data-seek="${t0}"><td class="when">${fmtRange(t0, t1)}</td>` +
+      report.zones.map((z) => `<td>${z.activity[k].toFixed(1)}</td>`).join("") + `</tr>`;
+  }
+  $("data-table").innerHTML = `<table><thead><tr><th>Window</th>${report.zones.map((z) => `<th>${esc(z.name)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// Keep playhead, "now" counts, clock and active alerts in sync with the video.
+function tick() {
+  if (!report || !chartGeom) return;
+  const t = player.currentTime || 0, k = Math.min(Math.floor(t), report.zones[0].per_sec.length - 1);
+  const ph = $("playhead");
+  if (ph) { ph.setAttribute("x1", chartGeom.x(Math.min(t, chartGeom.dur))); ph.setAttribute("x2", chartGeom.x(Math.min(t, chartGeom.dur))); }
+  $("clock").textContent = `${fmt(t)} / ${fmt(report.duration_sec)}`;
+  report.zones.forEach((z, i) => { const el = $(`now-${i}`); if (el) el.textContent = Math.round(z.per_sec[k] ?? 0); });
+  document.querySelectorAll("tr[data-alert]").forEach((row) => {
+    const a = report.alerts[+row.dataset.alert];
+    row.classList.toggle("active", t >= a.start_sec && t < a.end_sec);
+  });
+}
+function loop() { tick(); if (!player.paused) requestAnimationFrame(loop); }
+player.addEventListener("play", loop);
+player.addEventListener("seeked", tick);
+player.addEventListener("timeupdate", tick);
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => report && renderChart(), 100); });
+
+(async () => {
+  const vids = await fetch("/api/videos").then((r) => r.json());
+  const sel = $("video");
+  sel.innerHTML = vids.map((v) => `<option>${esc(v)}</option>`).join("");
+  const start = vids.includes(location.hash.slice(1)) ? location.hash.slice(1) : vids[0];
+  sel.value = start;
+  sel.addEventListener("change", () => load(sel.value));
+  if (start) load(start);
+})();
+</script>
+</body>
+</html>
