@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import time
 from pathlib import Path
+from typing import Callable
 
 import cv2
 import pandas as pd
@@ -65,6 +66,7 @@ def track_video(
     imgsz: int = 640,
     device: str | None = None,
     tracker: str = DEFAULT_TRACKER,
+    on_frame: Callable[[int], None] | None = None,  # called with each frame index (progress)
 ) -> pd.DataFrame:
     """Run detection + ByteTrack over one video and return the tracks table."""
     from ultralytics import YOLO  # heavy import, only when actually tracking
@@ -96,6 +98,8 @@ def track_video(
         verbose=False,
     )
     for frame_idx, r in enumerate(results):
+        if on_frame:
+            on_frame(frame_idx)
         b = r.boxes
         if b is None or b.id is None:  # no confirmed tracks this frame
             continue
