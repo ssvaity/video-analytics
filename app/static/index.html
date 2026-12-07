@@ -58,6 +58,11 @@
   .player video { width: 100%; height: 100%; display: block; object-fit: fill; }
   .player svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .player polygon { stroke-width: 2; vector-effect: non-scaling-stroke; fill-opacity: .14; }
+  /* person boxes: zone colour while the foot is inside a zone, grey outside */
+  .player .box rect:not(.tag) { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .player .box .tag { stroke: none; }
+  .player .box text { fill: #fff; font: 600 9px/1 system-ui, sans-serif; }
+  .player .box.out rect { stroke: #9c9c9c; } .player .box.out .tag { fill: #9c9c9c; }
   .controls { display: flex; gap: 16px; align-items: center; margin-top: 10px; color: var(--text-secondary); }
   .controls label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
   .clock { margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -130,6 +135,7 @@
       </div>
       <div class="controls">
         <label><input type="checkbox" id="show-zones" checked> Show zones</label>
+        <label><input type="checkbox" id="show-people" checked> Show people</label>
         <span class="clock" id="clock">00:00</span>
       </div>
     </div>
@@ -170,7 +176,7 @@
 const SERIES = ["--series-1", "--series-2", "--series-3"];
 const $ = (id) => document.getElementById(id);
 const player = $("player");
-let report = null, zoneInfo = null, chartGeom = null;
+let report = null, zoneInfo = null, chartGeom = null, boxData = null, lastFrame = -1;
 
 const fmt = (sec) => {
   const t = Math.max(0, Math.floor(sec));
@@ -193,10 +199,12 @@ document.addEventListener("click", (e) => {
 });
 
 async function load(vid) {
+  boxData = null;
   [report, zoneInfo] = await Promise.all([
     fetch(`/api/report/${vid}`).then((r) => r.json()),
     fetch(`/api/zones/${vid}`).then((r) => r.json()),
   ]);
+  fetch(`/api/boxes/${vid}`).then((r) => r.json()).then((b) => { if (report?.video_id === vid) { boxData = b; tick(); } });
   player.src = `/media/${vid}.mp4`;
   history.replaceState(null, "", `#${vid}`);
   $("meta").textContent = `${fmt(report.duration_sec)} of footage · ${report.people} people tracked · ` +
@@ -210,11 +218,34 @@ function renderOverlay() {
   svg.setAttribute("viewBox", `0 0 ${zoneInfo.width} ${zoneInfo.height}`);
   // lock the player to the camera's shape so the overlay always lines up with the image
   document.querySelector(".player").style.aspectRatio = `${zoneInfo.width} / ${zoneInfo.height}`;
-  svg.innerHTML = zoneInfo.zones.map((z, i) =>
+  svg.innerHTML = `<g id="zone-layer">` + zoneInfo.zones.map((z, i) =>
     `<polygon points="${z.polygon.map((p) => p.join(",")).join(" ")}" style="stroke:${color(i)};fill:${color(i)}"><title>${esc(z.name)}</title></polygon>`
-  ).join("");
+  ).join("") + `</g><g id="box-layer"></g>`;
+  lastFrame = -1; syncLayers();
 }
-$("show-zones").addEventListener("change", (e) => { $("overlay").style.display = e.target.checked ? "" : "none"; });
+function syncLayers() {
+  $("zone-layer").style.display = $("show-zones").checked ? "" : "none";
+  $("box-layer").style.display = $("show-people").checked ? "" : "none";
+}
+$("show-zones").addEventListener("change", syncLayers);
+$("show-people").addEventListener("change", () => { lastFrame = -1; syncLayers(); tick(); });
+
+// Draw each tracked person's box for the frame on screen, labelled with the stitched person id.
+
+function renderBoxes(t) {
+  const layer = $("box-layer");
+  if (!layer || !boxData || !$("show-people").checked) return;
+  const f = Math.floor(t * boxData.fps + 1e-6);
+  if (f === lastFrame) return;
+  lastFrame = f;
+  layer.innerHTML = (boxData.frames[f] ?? []).map(([p, x1, y1, x2, y2, zi]) => {
+    const stroke = zi >= 0 ? `style="stroke:${color(zi)}"` : "", fill = zi >= 0 ? `style="fill:${color(zi)}"` : "";
+    const label = `P${p}`, w = 6 + label.length * 5.4, ty = y1 >= 12 ? y1 - 11 : y1;
+    return `<g class="box${zi < 0 ? " out" : ""}"><rect x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}" ${stroke}/>` +
+      `<rect class="tag" x="${x1}" y="${ty}" width="${w}" height="11" rx="1.5" ${fill}/>` +
+      `<text x="${x1 + 3}" y="${ty + 8.5}">${label}</text></g>`;
+  }).join("");
+}
 
 function renderZones() {
   $("zones").innerHTML = report.zones.map((z, i) => `
@@ -339,6 +370,7 @@ function renderTable() {
 function tick() {
   if (!report || !chartGeom) return;
   const t = player.currentTime || 0, k = Math.min(Math.floor(t), report.zones[0].per_sec.length - 1);
+  renderBoxes(t);
   const ph = $("playhead");
   if (ph) { ph.setAttribute("x1", chartGeom.x(Math.min(t, chartGeom.dur))); ph.setAttribute("x2", chartGeom.x(Math.min(t, chartGeom.dur))); }
   $("clock").textContent = `${fmt(t)} / ${fmt(report.duration_sec)}`;
