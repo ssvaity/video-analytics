@@ -48,6 +48,16 @@
   select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
            background: var(--surface-1); color: var(--text-primary); }
   .meta { color: var(--text-secondary); }
+  /* add video */
+  .add { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .add-btn { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--border);
+             background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+  .add-btn:hover { border-color: var(--text-secondary); }
+  .add-btn[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+  .job { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 12px;
+         font-variant-numeric: tabular-nums; }
+  .job progress { width: 120px; height: 6px; accent-color: var(--series-1); }
+  .job.error { color: #d03b3b; }
   .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
   .top { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; }
   .bottom { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
@@ -61,7 +71,7 @@
   /* person boxes: zone colour while the foot is inside a zone, grey outside */
   .player .box rect:not(.tag) { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
   .player .box .tag { stroke: none; }
-  .player .box text { fill: #fff; font: 600 9px/1 system-ui, sans-serif; }
+  .player .box text { fill: #fff; font-weight: 600; font-family: system-ui, sans-serif; }
   .player .box.out rect { stroke: #9c9c9c; } .player .box.out .tag { fill: #9c9c9c; }
   .controls { display: flex; gap: 16px; align-items: center; margin-top: 10px; color: var(--text-secondary); }
   .controls label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
@@ -125,6 +135,12 @@
     <h1>Video Analytics</h1>
     <select id="video" aria-label="Video"></select>
     <span class="meta" id="meta"></span>
+    <div class="add">
+      <span class="job" id="job" role="status" aria-live="polite"></span>
+      <label class="add-btn" id="add-btn" title="Upload a clip: it is tracked, analysed and added to the list">
+        + Add video<input type="file" id="add-file" accept="video/*,.mpg,.mpeg,.mkv" hidden>
+      </label>
+    </div>
   </header>
 
   <section class="top">
@@ -238,12 +254,14 @@ function renderBoxes(t) {
   const f = Math.floor(t * boxData.fps + 1e-6);
   if (f === lastFrame) return;
   lastFrame = f;
+  // labels are sized in screen pixels: video pixels per screen pixel differs by resolution
+  const k = zoneInfo.width / ($("overlay").clientWidth || zoneInfo.width);
   layer.innerHTML = (boxData.frames[f] ?? []).map(([p, x1, y1, x2, y2, zi]) => {
     const stroke = zi >= 0 ? `style="stroke:${color(zi)}"` : "", fill = zi >= 0 ? `style="fill:${color(zi)}"` : "";
-    const label = `P${p}`, w = 6 + label.length * 5.4, ty = y1 >= 12 ? y1 - 11 : y1;
+    const label = `P${p}`, w = (8 + label.length * 6.6) * k, h = 14 * k, ty = y1 >= h ? y1 - h : y1;
     return `<g class="box${zi < 0 ? " out" : ""}"><rect x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}" ${stroke}/>` +
-      `<rect class="tag" x="${x1}" y="${ty}" width="${w}" height="11" rx="1.5" ${fill}/>` +
-      `<text x="${x1 + 3}" y="${ty + 8.5}">${label}</text></g>`;
+      `<rect class="tag" x="${x1}" y="${ty}" width="${w}" height="${h}" rx="${2 * k}" ${fill}/>` +
+      `<text x="${x1 + 4 * k}" y="${ty + 10.5 * k}" font-size="${11 * k}">${label}</text></g>`;
   }).join("");
 }
 
@@ -385,16 +403,71 @@ player.addEventListener("play", loop);
 player.addEventListener("seeked", tick);
 player.addEventListener("timeupdate", tick);
 let resizeTimer;
-window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => report && renderChart(), 100); });
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (report) { renderChart(); lastFrame = -1; tick(); } }, 100); });
 
-(async () => {
+// ---- Add video: upload -> server tracks it -> appears in the list ----
+const STAGES = { queued: "Waiting", tracking: "Tracking people", report: "Building report",
+                 converting: "Converting for browser" };
+function showJob(text, pct = null, error = false) {
+  const el = $("job");
+  el.className = "job" + (error ? " error" : "");
+  el.innerHTML = text ? `${esc(text)}${pct === null ? "" : ` <progress max="100" value="${pct}"></progress> ${Math.round(pct)}%`}` : "";
+}
+function busy(on) { $("add-btn").setAttribute("aria-disabled", on ? "true" : "false"); }
+
+$("add-file").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";  // allow picking the same file again
+  if (!file) return;
+  busy(true);
+  const xhr = new XMLHttpRequest();  // XHR, not fetch: it reports upload progress
+  xhr.open("POST", `/api/upload?filename=${encodeURIComponent(file.name)}`);
+  xhr.upload.onprogress = (ev) => ev.lengthComputable && showJob(`Uploading ${file.name}`, (ev.loaded / ev.total) * 100);
+  xhr.onload = () => {
+    if (xhr.status !== 200) {
+      let msg = xhr.statusText;
+      try { msg = JSON.parse(xhr.responseText).detail; } catch {}
+      showJob(`Upload failed: ${msg}`, null, true); busy(false); return;
+    }
+    watchJob(JSON.parse(xhr.responseText).id);
+  };
+  xhr.onerror = () => { showJob("Upload failed: server not reachable", null, true); busy(false); };
+  showJob(`Uploading ${file.name}`, 0);
+  xhr.send(file);
+});
+
+async function watchJob(id) {
+  busy(true);
+  while (true) {
+    const job = (await fetch("/api/jobs").then((r) => r.json())).find((j) => j.id === id);
+    if (!job) { showJob(""); busy(false); return; }
+    if (job.stage === "done") {
+      showJob(`Added ${job.video_id}`); busy(false);
+      await refreshVideos(job.video_id);
+      setTimeout(() => $("job").textContent.startsWith("Added") && showJob(""), 6000);
+      return;
+    }
+    if (job.stage === "error") { showJob(`${job.video}: ${job.error}`, null, true); busy(false); return; }
+    showJob(`${STAGES[job.stage] ?? job.stage}: ${job.video}`, job.stage === "tracking" ? job.progress * 100 : null);
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
+
+async function refreshVideos(select) {
   const vids = await fetch("/api/videos").then((r) => r.json());
   const sel = $("video");
   sel.innerHTML = vids.map((v) => `<option>${esc(v)}</option>`).join("");
-  const start = vids.includes(location.hash.slice(1)) ? location.hash.slice(1) : vids[0];
-  sel.value = start;
-  sel.addEventListener("change", () => load(sel.value));
+  const start = vids.includes(select) ? select : vids[0];
+  sel.value = start ?? "";
   if (start) load(start);
+}
+
+(async () => {
+  $("video").addEventListener("change", (e) => load(e.target.value));
+  await refreshVideos(location.hash.slice(1));
+  // pick up a job still running from before a page reload
+  const running = (await fetch("/api/jobs").then((r) => r.json())).find((j) => !["done", "error"].includes(j.stage));
+  if (running) watchJob(running.id);
 })();
 </script>
 </body>
