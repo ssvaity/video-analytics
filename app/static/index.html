@@ -17,6 +17,11 @@
     --series-1: #257de0;
     --series-2: #f47230;
     --series-3: #00b894;
+    --series-4: #f2a600;
+    --series-5: #ee7fac;
+    --series-6: #008a17;
+    --series-7: #6a4ce2;
+    --series-8: #ec4647;
     --playhead: #191919;
   }
   @media (prefers-color-scheme: dark) {
@@ -32,10 +37,16 @@
       --series-1: #338ced;
       --series-2: #e76624;
       --series-3: #00a888;
+      --series-4: #d28e05;
+      --series-5: #e24d8b;
+      --series-6: #0aac23;
+      --series-7: #9887ef;
+      --series-8: #eb6263;
       --playhead: #efefef;
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }  /* beats display: grid on .zones / .editor */
   body {
     margin: 0; background: var(--bg); color: var(--text-primary);
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -76,6 +87,36 @@
   .controls { display: flex; gap: 16px; align-items: center; margin-top: 10px; color: var(--text-secondary); }
   .controls label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
   .clock { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .btn { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border);
+         background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+  .btn:hover:not(:disabled) { border-color: var(--text-secondary); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.primary { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+
+  /* zone editor */
+  .player.editing svg { pointer-events: auto; cursor: crosshair; }
+  .player.editing #zone-layer { display: none; }
+  #edit-layer polygon { stroke-width: 2; fill-opacity: .18; cursor: move; }
+  #edit-layer polygon.sel { stroke-width: 3; fill-opacity: .3; }
+  #edit-layer polyline { fill: none; stroke-width: 2; stroke-dasharray: 6 4; }
+  #edit-layer polyline, #edit-layer polygon { vector-effect: non-scaling-stroke; }
+  #edit-layer circle { fill: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: grab; }
+  #edit-layer circle.first { cursor: pointer; }
+  .editor { display: grid; gap: 8px; }
+  .hint { color: var(--text-secondary); font-size: 12px; margin: 0 0 4px; }
+  .ez { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; gap: 6px 8px; align-items: center;
+        border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
+  .ez.sel { border-color: var(--text-secondary); background: var(--accent-soft); }
+  .ez input, .ez select { font: inherit; font-size: 13px; padding: 3px 6px; border-radius: 5px; min-width: 0;
+                          border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+  .ez input[type=number] { width: 64px; }
+  .ez .limits { grid-column: 2 / -1; display: flex; gap: 12px; color: var(--text-secondary); font-size: 12px; align-items: center; }
+  .ez .limits label { display: flex; gap: 6px; align-items: center; }
+  .ez .del { border: 0; background: none; color: var(--text-secondary); cursor: pointer; font-size: 16px; padding: 0 4px; }
+  .ez .del:hover { color: var(--text-primary); }
+  .editor-actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+  .editor-actions .spacer { flex: 1; }
+  .editor-error { color: #d03b3b; font-size: 12px; white-space: pre-wrap; }
 
   /* zone cards */
   .zones { display: grid; gap: 10px; }
@@ -152,12 +193,14 @@
       <div class="controls">
         <label><input type="checkbox" id="show-zones" checked> Show zones</label>
         <label><input type="checkbox" id="show-people" checked> Show people</label>
+        <button class="btn" id="edit-zones" type="button">Edit zones</button>
         <span class="clock" id="clock">00:00</span>
       </div>
     </div>
     <div class="card">
       <h2>Zones</h2>
       <div class="zones" id="zones"></div>
+      <div class="editor" id="zone-editor" hidden></div>
     </div>
   </section>
 
@@ -189,7 +232,7 @@
 </main>
 
 <script>
-const SERIES = ["--series-1", "--series-2", "--series-3"];
+const SERIES = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6", "--series-7", "--series-8"];
 const $ = (id) => document.getElementById(id);
 const player = $("player");
 let report = null, zoneInfo = null, chartGeom = null, boxData = null, lastFrame = -1;
@@ -217,11 +260,12 @@ document.addEventListener("click", (e) => {
 async function load(vid) {
   boxData = null;
   [report, zoneInfo] = await Promise.all([
-    fetch(`/api/report/${vid}`).then((r) => r.json()),
+    fetch(`/api/report/${vid}`, { cache: "no-store" }).then((r) => r.json()),  // rebuilt after zone edits
     fetch(`/api/zones/${vid}`).then((r) => r.json()),
   ]);
   fetch(`/api/boxes/${vid}`).then((r) => r.json()).then((b) => { if (report?.video_id === vid) { boxData = b; tick(); } });
-  player.src = `/media/${vid}.mp4`;
+  if (editing) stopEditing();
+  if (!player.src.endsWith(`/media/${vid}.mp4`)) player.src = `/media/${vid}.mp4`;  // keep position on reload
   history.replaceState(null, "", `#${vid}`);
   $("meta").textContent = `${fmt(report.duration_sec)} of footage · ${report.people} people tracked · ` +
     `${report.alerts.length} alert${report.alerts.length === 1 ? "" : "s"}`;
@@ -236,7 +280,7 @@ function renderOverlay() {
   document.querySelector(".player").style.aspectRatio = `${zoneInfo.width} / ${zoneInfo.height}`;
   svg.innerHTML = `<g id="zone-layer">` + zoneInfo.zones.map((z, i) =>
     `<polygon points="${z.polygon.map((p) => p.join(",")).join(" ")}" style="stroke:${color(i)};fill:${color(i)}"><title>${esc(z.name)}</title></polygon>`
-  ).join("") + `</g><g id="box-layer"></g>`;
+  ).join("") + `</g><g id="box-layer"></g><g id="edit-layer"></g>`;
   lastFrame = -1; syncLayers();
 }
 function syncLayers() {
@@ -245,6 +289,178 @@ function syncLayers() {
 }
 $("show-zones").addEventListener("change", syncLayers);
 $("show-people").addEventListener("change", () => { lastFrame = -1; syncLayers(); tick(); });
+
+// ---- Zone editor: draw, move and name zones on the video, then save ----
+// Coordinates are video pixels (same as zones.json); the SVG viewBox maps them to the screen.
+const MAX_ZONES = SERIES.length;
+let editing = false, draft = [], sel = -1, drawing = null, hover = null, drag = null;
+
+const kScreen = () => zoneInfo.width / ($("overlay").clientWidth || zoneInfo.width);  // video px per screen px
+function toVideo(ev) {
+  const svg = $("overlay"), pt = svg.createSVGPoint();
+  pt.x = ev.clientX; pt.y = ev.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  return [Math.round(Math.min(Math.max(p.x, 0), zoneInfo.width)), Math.round(Math.min(Math.max(p.y, 0), zoneInfo.height))];
+}
+
+function startEditing() {
+  editing = true; player.pause(); player.removeAttribute("controls");
+  draft = zoneInfo.zones.map((z) => ({ ...z, polygon: z.polygon.map((p) => [...p]) }));
+  sel = draft.length ? 0 : -1; drawing = draft.length ? null : [];  // no zones yet: start drawing right away
+  document.querySelector(".player").classList.add("editing");
+  $("zones").hidden = true; $("zone-editor").hidden = false; $("edit-zones").hidden = true;
+  renderEditPanel(); renderEditLayer();
+}
+function stopEditing() {
+  editing = false; drawing = null; drag = null; player.setAttribute("controls", "");
+  document.querySelector(".player").classList.remove("editing");
+  $("zones").hidden = false; $("zone-editor").hidden = true; $("edit-zones").hidden = false;
+  $("edit-layer").innerHTML = "";
+}
+$("edit-zones").addEventListener("click", startEditing);
+
+function renderEditLayer() {
+  const k = kScreen(), r = 5 * k;
+  let s = draft.map((z, i) => `<polygon data-z="${i}" class="${i === sel ? "sel" : ""}" points="${z.polygon.map((p) => p.join(",")).join(" ")}"
+    style="stroke:${color(i)};fill:${color(i)}"><title>${esc(z.name)}</title></polygon>`).join("");
+  if (sel >= 0 && !drawing) {
+    s += draft[sel].polygon.map((p, v) => `<circle data-z="${sel}" data-v="${v}" cx="${p[0]}" cy="${p[1]}" r="${r}" style="stroke:${color(sel)}"><title>Drag to move · double-click to remove</title></circle>`).join("");
+  }
+  if (drawing) {
+    const c = color(draft.length), pts = hover ? [...drawing, hover] : drawing;
+    if (pts.length > 1) s += `<polyline points="${pts.map((p) => p.join(",")).join(" ")}" style="stroke:${c}"/>`;
+    s += drawing.map((p, v) => `<circle class="${v === 0 ? "first" : ""}" cx="${p[0]}" cy="${p[1]}" r="${v === 0 && drawing.length >= 3 ? r * 1.6 : r}" style="stroke:${c}"/>`).join("");
+  }
+  $("edit-layer").innerHTML = s;
+}
+
+function renderEditPanel() {
+  const shared = zoneInfo.shared_with.length;
+  const hint = drawing
+    ? `Click on the video to place corners. Click the first corner or press Enter to finish · Backspace undoes a corner · Esc cancels.`
+    : `Drag a zone or its corners to adjust · double-click a corner to remove it. A person counts as in a zone when their feet are inside it.`;
+  $("zone-editor").innerHTML = `<p class="hint">${hint}</p>` + draft.map((z, i) => `
+    <div class="ez${i === sel ? " sel" : ""}" data-z="${i}">
+      <span class="swatch" style="background:${color(i)}"></span>
+      <input data-f="name" value="${esc(z.name)}" aria-label="Zone name" maxlength="60">
+      <select data-f="kind" aria-label="Zone type">
+        <option value="area"${z.kind !== "queue" ? " selected" : ""}>Area</option>
+        <option value="queue"${z.kind === "queue" ? " selected" : ""}>Queue</option>
+      </select>
+      <button class="del" data-del="${i}" title="Delete zone" aria-label="Delete ${esc(z.name)}">×</button>
+      <div class="limits">
+        <label>Alert if someone stays <input type="number" data-f="dwell_alert_sec" min="1" step="1" value="${z.dwell_alert_sec ?? ""}" placeholder="off"> s</label>
+        ${z.kind === "queue" ? `<label>or more than <input type="number" data-f="max_queue_size" min="1" step="1" value="${z.max_queue_size ?? ""}" placeholder="off"> people</label>` : ""}
+      </div>
+    </div>`).join("") + `
+    <div class="editor-actions">
+      <button class="btn" id="ez-draw" type="button" ${drawing || draft.length >= MAX_ZONES ? "disabled" : ""}>+ Draw zone</button>
+      <span class="spacer"></span>
+      <button class="btn" id="ez-cancel" type="button">Cancel</button>
+      <button class="btn primary" id="ez-save" type="button" ${drawing || !draft.length ? "disabled" : ""}>Save</button>
+    </div>
+    ${shared > 1 ? `<p class="hint">Zones belong to the camera: saving updates all ${shared} videos from it.</p>` : ""}
+    <div class="editor-error" id="ez-error" role="alert"></div>`;
+}
+
+function finishShape() {
+  if (!drawing || drawing.length < 3) return;
+  draft.push({ zone_id: null, name: `Zone ${draft.length + 1}`, kind: "area", polygon: drawing, dwell_alert_sec: null, max_queue_size: null });
+  sel = draft.length - 1; drawing = null; hover = null;
+  renderEditPanel(); renderEditLayer();
+  const inp = document.querySelector(`.ez[data-z="${sel}"] input[data-f="name"]`);
+  inp?.focus(); inp?.select();
+}
+function cancelShape() { drawing = null; hover = null; renderEditPanel(); renderEditLayer(); }
+
+// panel: select, edit fields, delete, draw, save, cancel
+$("zone-editor").addEventListener("input", (e) => {
+  const row = e.target.closest(".ez"), f = e.target.dataset.f;
+  if (!row || !f) return;
+  const z = draft[+row.dataset.z];
+  if (f === "name") { z.name = e.target.value; renderEditLayer(); }
+  else if (f === "kind") { z.kind = e.target.value; if (z.kind !== "queue") z.max_queue_size = null; renderEditPanel(); }
+  else z[f] = e.target.value === "" ? null : Math.max(1, Math.round(+e.target.value));
+});
+$("zone-editor").addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-del]");
+  if (del) { draft.splice(+del.dataset.del, 1); sel = Math.min(sel, draft.length - 1); renderEditPanel(); renderEditLayer(); return; }
+  if (e.target.id === "ez-draw") { drawing = []; sel = -1; renderEditPanel(); renderEditLayer(); return; }
+  if (e.target.id === "ez-cancel") { stopEditing(); return; }
+  if (e.target.id === "ez-save") { await saveZones(); return; }
+  const row = e.target.closest(".ez");
+  if (row && +row.dataset.z !== sel && !drawing) {
+    sel = +row.dataset.z;
+    document.querySelectorAll(".ez").forEach((r) => r.classList.toggle("sel", +r.dataset.z === sel));
+    renderEditLayer();
+  }
+});
+
+async function saveZones() {
+  const bad = draft.find((z) => !z.name.trim());
+  if (bad) { $("ez-error").textContent = "Every zone needs a name."; return; }
+  $("ez-save").disabled = true; $("ez-save").textContent = "Saving…";
+  const vid = report.video_id;
+  const r = await fetch(`/api/zones/${vid}`, { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ zones: draft.map(({ zone_id, name, kind, polygon, dwell_alert_sec, max_queue_size }) =>
+      ({ zone_id, name: name.trim(), kind, polygon, dwell_alert_sec, max_queue_size })) }) });
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { const d = (await r.json()).detail; msg = Array.isArray(d) ? d.map((x) => x.msg).join("\n") : d; } catch {}
+    $("ez-error").textContent = `Not saved: ${msg}`;
+    $("ez-save").disabled = false; $("ez-save").textContent = "Save";
+    return;
+  }
+  stopEditing();
+  await load(vid);  // report, zones and box colours all changed
+}
+
+// overlay: draw, drag corners, drag whole zones
+const svgEl = $("overlay");
+svgEl.addEventListener("pointerdown", (e) => {
+  if (!editing || e.button !== 0) return;
+  const p = toVideo(e), t = e.target;
+  if (drawing) {
+    const first = drawing[0], near = first && Math.hypot(p[0] - first[0], p[1] - first[1]) < 10 * kScreen();
+    if (near && drawing.length >= 3) finishShape();
+    else { drawing.push(p); renderEditLayer(); if (drawing.length === 1) renderEditPanel(); }
+    return;
+  }
+  if (t.dataset.z === undefined) return;
+  const z = +t.dataset.z;
+  if (z !== sel) { sel = z; renderEditPanel(); }
+  drag = t.dataset.v !== undefined ? { z, v: +t.dataset.v } : { z, from: p, orig: draft[z].polygon.map((q) => [...q]) };
+  svgEl.setPointerCapture(e.pointerId);
+  renderEditLayer();
+});
+svgEl.addEventListener("pointermove", (e) => {
+  if (!editing) return;
+  const p = toVideo(e);
+  if (drawing) { hover = drawing.length ? p : null; renderEditLayer(); return; }
+  if (!drag) return;
+  const poly = draft[drag.z].polygon;
+  if (drag.v !== undefined) poly[drag.v] = p;
+  else {  // move the whole zone, kept inside the frame
+    const xs = drag.orig.map((q) => q[0]), ys = drag.orig.map((q) => q[1]);
+    const dx = Math.min(Math.max(p[0] - drag.from[0], -Math.min(...xs)), zoneInfo.width - Math.max(...xs));
+    const dy = Math.min(Math.max(p[1] - drag.from[1], -Math.min(...ys)), zoneInfo.height - Math.max(...ys));
+    drag.orig.forEach((q, i) => { poly[i] = [q[0] + dx, q[1] + dy]; });
+  }
+  renderEditLayer();
+});
+svgEl.addEventListener("pointerup", () => { drag = null; });
+svgEl.addEventListener("pointerleave", () => { if (drawing) { hover = null; renderEditLayer(); } });
+svgEl.addEventListener("dblclick", (e) => {
+  if (!editing || drawing || e.target.dataset.v === undefined) return;
+  const poly = draft[+e.target.dataset.z].polygon;
+  if (poly.length > 3) { poly.splice(+e.target.dataset.v, 1); renderEditLayer(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (!editing || !drawing || e.target.matches("input, select")) return;
+  if (e.key === "Enter") finishShape();
+  else if (e.key === "Escape") cancelShape();
+  else if (e.key === "Backspace" && drawing.length) { e.preventDefault(); drawing.pop(); renderEditLayer(); }
+});
 
 // Draw each tracked person's box for the frame on screen, labelled with the stitched person id.
 
@@ -403,7 +619,7 @@ player.addEventListener("play", loop);
 player.addEventListener("seeked", tick);
 player.addEventListener("timeupdate", tick);
 let resizeTimer;
-window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (report) { renderChart(); lastFrame = -1; tick(); } }, 100); });
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (report) { renderChart(); lastFrame = -1; tick(); if (editing) renderEditLayer(); } }, 100); });
 
 // ---- Add video: upload -> server tracks it -> appears in the list ----
 const STAGES = { queued: "Waiting", tracking: "Tracking people", report: "Building report",
