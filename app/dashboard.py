@@ -26,13 +26,14 @@ import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from app.chunking import stitch_tracks, video_info
 from app.report import REPORTS_DIR, build_report
-from app.schemas import CameraConfig
+from app.schemas import CameraConfig, ZoneKind
 from app.tracking import DEFAULT_ZONES, ROOT, VIDEOS_DIR, track_video, tracks_path, video_id_of
 from app.uploads import MAX_BYTES, Job, Uploader, load_uploads, probe
-from app.zones import ZoneIndex, load_zones
+from app.zones import ZoneIndex, load_zones, new_zone_id, replace_camera
 
 WEB_DIR = ROOT / "data.nosync" / "web"  # browser-ready MP4s
 UPLOADS_FILE = ROOT / "data.nosync" / "uploads.json"  # cameras added from the page
@@ -77,7 +78,7 @@ def boxes(tracks: pd.DataFrame, camera: CameraConfig, fps: float) -> dict:
     return {"fps": fps, "frames": frames}
 
 
-def prepare_video(cam: CameraConfig, video: str, job: Job | None = None) -> dict:
+def prepare_video(cam: CameraConfig, video: str, zones_file: Path, job: Job | None = None) -> dict:
     """Report + browser MP4 for one tracked video; returns its catalog entry."""
     src = VIDEOS_DIR / video
     vid = video_id_of(video)
@@ -98,7 +99,7 @@ def prepare_video(cam: CameraConfig, video: str, job: Job | None = None) -> dict
         to_mp4(src, mp4)
     w, h = frame_size(src)
     return {"camera": cam, "report": report, "mp4": mp4, "width": w, "height": h,
-            "tracks": tracks_path(video), "fps": fps}
+            "tracks": tracks_path(video), "fps": fps, "n_frames": n, "zones_file": zones_file}
 
 
 def process_upload(src: Path, cam: CameraConfig, job: Job) -> dict:
@@ -108,19 +109,36 @@ def process_upload(src: Path, cam: CameraConfig, job: Job) -> dict:
     df = track_video(src, cam, on_frame=lambda i: setattr(job, "progress", min(i / total, 1.0)))
     tracks_path(src.name).parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(tracks_path(src.name), index=False)
-    return prepare_video(cam, src.name, job)
+    return prepare_video(cam, src.name, UPLOADS_FILE, job)
 
 
 def prepare(zones_path: Path = DEFAULT_ZONES, uploads_path: Path = UPLOADS_FILE) -> dict[str, dict]:
     """Make sure every tracked video has an MP4 and a report. Returns the catalog."""
     catalog: dict[str, dict] = {}
-    for cam in load_zones(zones_path).cameras + load_uploads(uploads_path).cameras:
-        for video in cam.videos:
-            if not tracks_path(video).exists():
-                print(f"skip {video}: no tracks (run python -m app.tracking)")
-                continue
-            catalog[video_id_of(video)] = prepare_video(cam, video)
+    sources = [(zones_path, load_zones(zones_path))]
+    if uploads_path.exists():
+        sources.append((uploads_path, load_uploads(uploads_path)))
+    for path, zf in sources:
+        for cam in zf.cameras:
+            for video in cam.videos:
+                if not tracks_path(video).exists():
+                    print(f"skip {video}: no tracks (run python -m app.tracking)")
+                    continue
+                catalog[video_id_of(video)] = prepare_video(cam, video, path)
     return catalog
+
+
+class ZoneEdit(BaseModel):
+    zone_id: str | None = None  # None = new zone, id made from the name
+    name: str = Field(min_length=1, max_length=60)
+    kind: ZoneKind = "area"
+    polygon: list[tuple[float, float]] = Field(min_length=3, max_length=100)
+    dwell_alert_sec: float | None = Field(default=None, gt=0)
+    max_queue_size: int | None = Field(default=None, ge=1)
+
+
+class ZonesEdit(BaseModel):
+    zones: list[ZoneEdit] = Field(min_length=1, max_length=8)  # 8 = colours in the palette
 
 
 def create_app(catalog: dict[str, dict], uploader: Uploader | None = None) -> FastAPI:
@@ -149,7 +167,10 @@ def create_app(catalog: dict[str, dict], uploader: Uploader | None = None) -> Fa
         e = entry(vid)
         cam: CameraConfig = e["camera"]
         return {"width": e["width"], "height": e["height"],
-                "zones": [{"zone_id": z.zone_id, "name": z.name, "polygon": z.polygon} for z in cam.zones]}
+                "zones": [{"zone_id": z.zone_id, "name": z.name, "kind": z.kind, "polygon": z.polygon,
+                           "dwell_alert_sec": z.thresholds.dwell_alert_sec,
+                           "max_queue_size": z.thresholds.max_queue_size} for z in cam.zones],
+                "shared_with": sorted(v for v, x in catalog.items() if x["camera"].camera_id == cam.camera_id)}
 
     @lru_cache(maxsize=8)
     def boxes_for(vid: str) -> dict:
@@ -160,6 +181,39 @@ def create_app(catalog: dict[str, dict], uploader: Uploader | None = None) -> Fa
     def person_boxes(vid: str) -> dict:
         entry(vid)  # 404 before touching the cache
         return boxes_for(vid)
+
+    @app.put("/api/zones/{vid}")
+    def save_zones(vid: str, body: ZonesEdit) -> dict:
+        """Replace the zones of this video's camera (all its videos), then rebuild their reports.
+
+        Zones belong to the camera, not the video: the CAVIAR clips share one
+        camera, so editing zones on one of them changes all five.
+        """
+        e = entry(vid)
+        cam: CameraConfig = e["camera"]
+        if not e.get("zones_file"):
+            raise HTTPException(400, "this video's zones can't be edited")
+        taken = {z.zone_id for z in body.zones if z.zone_id}
+        zones = []
+        for z in body.zones:
+            zid = z.zone_id or new_zone_id(z.name, taken)
+            taken.add(zid)
+            zones.append({"zone_id": zid, "name": z.name.strip(), "kind": z.kind,
+                          "polygon": [(round(x), round(y)) for x, y in z.polygon],
+                          "thresholds": {"dwell_alert_sec": z.dwell_alert_sec, "max_queue_size": z.max_queue_size}})
+        try:
+            new_cam = cam.model_copy(update={"zones": CameraConfig.model_validate(
+                {**cam.model_dump(), "zones": zones}).zones})
+            replace_camera(e["zones_file"], new_cam)
+        except ValueError as err:  # pydantic ValidationError and invalid polygons are ValueErrors
+            raise HTTPException(400, str(err))
+        for other in [v for v, x in catalog.items() if x["camera"].camera_id == cam.camera_id]:
+            x = catalog[other]
+            x["camera"] = new_cam
+            x["report"].write_text(build_report(pd.read_parquet(x["tracks"]), new_cam, other, x["fps"], x["n_frames"])
+                                   .model_dump_json(indent=1))
+        boxes_for.cache_clear()  # box colours depend on zones
+        return {"zones": [z.model_dump() for z in new_cam.zones]}
 
     @app.get("/media/{vid}.mp4")
     def media(vid: str) -> FileResponse:
